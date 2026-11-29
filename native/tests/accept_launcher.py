@@ -147,12 +147,22 @@ def run():
             key('Tab')
             if not terminal.has_focus():raise AssertionError('Real Tab did not focus the TUI terminal')
             pump(.4)
-            for k in 'tieengs':key(k)          # human pace: 25 ms > the 8 ms machine gate
-            pump(.6)
-            seen=screen2()
+            names={' ':'space','\b':'BackSpace','\n':'Return'}
+            def typed(keys):
+                for k in keys:key(names.get(k,k))   # human pace: 25 ms > the 8 ms machine gate
+                pump(.6)
+                return screen2()
+            seen=typed('tieengs')
             if os.environ.get('ZKEY_NATIVE_TERMINAL_REWRITE')=='1':
-                if 'tiếng' not in seen:raise AssertionError(f'Terminal with terminal_rewrite=1 did not compose: {seen!r}')
-                print('PASS native terminal TUI: terminal_rewrite=1 composes "tieengs" -> "tiếng" through forwarded Backspace + commit')
+                # The word is preedit until it ends: nothing raw may reach the pty first.
+                if 'tie' in seen:raise AssertionError(f'Terminal received raw keys while composing: {seen!r}')
+                # Space ends a word; Enter commits before passing; Backspace edits the preedit.
+                seen=typed(' vieetj\n')
+                if 'tiếng việt' not in seen:raise AssertionError(f'Terminal with terminal_rewrite=1 did not compose: {seen!r}')
+                seen=typed('tieengs\bf\n')
+                if 'tiền' not in seen:raise AssertionError(f'Backspace inside the terminal preedit failed: {seen!r}')
+                print('PASS native terminal TUI: terminal_rewrite=1 composes "tieengs vieetj" -> "tiếng việt", '
+                      '"tieengs<BS>f" -> "tiền" (preedit, committed at word end)')
             else:
                 if 'tieengs' not in seen or 'tiếng' in seen:
                     raise AssertionError(f'Terminal with terminal_rewrite=0 must stay raw: {seen!r}')

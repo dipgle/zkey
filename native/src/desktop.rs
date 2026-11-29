@@ -24,8 +24,10 @@ struct Instance {
     experimental: bool,
     latest_type: Option<(u32, u32)>,
     last_key: Option<std::time::Instant>,
-    /// Commit text waiting for the client to process forwarded Backspaces first.
-    deferred: Vec<(std::time::Instant, String)>,
+    /// Terminal word on show as preedit (always the session's visible word).
+    preedit: String,
+    /// Client capability bit 0: it can display preedit text.
+    preedit_capable: bool,
 }
 struct Application {
     conn: Connection,
@@ -63,73 +65,101 @@ fn failed(detail: String) -> Reject {
 fn emit(conn: &mut Connection, path: &str, name: &str, values: Vec<Value>) -> Result<(), String> {
     conn.emit(path, ibus::ENGINE, name, values)
 }
-fn apply(
-    conn: &mut Connection,
-    path: &str,
-    edit: Edit,
-    forward_deletes: bool,
-    deferred: &mut Vec<(std::time::Instant, String)>,
-) -> Result<bool, String> {
+fn apply(conn: &mut Connection, path: &str, edit: Edit) -> Result<bool, String> {
     if (edit.remove > 0 || !edit.insert.is_empty())
         && std::env::var_os("ZKEY_NATIVE_TRACE").is_some()
     {
         // Counts only (how many chars deleted/inserted), never the text itself.
         eprintln!(
-            "zkey-native: edit sent remove={} insert_chars={} forward_deletes={forward_deletes}",
+            "zkey-native: edit sent remove={} insert_chars={}",
             edit.remove,
             edit.insert.chars().count()
         );
     }
-    if forward_deletes && (edit.remove > 0 || !edit.insert.is_empty()) {
-        // A key arrived before the previous deferred commit was flushed: send that
-        // commit first so the terminal never sees this key's Backspaces ahead of it.
-        for (_, text) in deferred.drain(..) {
-            emit(conn, path, "CommitText", vec![ibus::text(&text)])?;
-        }
-    }
     if edit.remove > 0 {
-        if forward_deletes {
-            // A terminal (VTE/ptyxis) answers DeleteSurroundingText with FALSE. The
-            // only door is its own Backspace, forwarded per character. Hà 24/11.
-            for _ in 0..edit.remove {
-                // Signature is (keyval, keycode, state). Measured 24/11: the two-
-                // argument form made ibus-daemon log `g_variant_get … '(uu)'` and
-                // drop every Backspace, so VTE showed "tieêngếng".
-                // 14 = evdev KEY_BACKSPACE, the keycode IBus clients expect.
-                emit(
-                    conn,
-                    path,
-                    "ForwardKeyEvent",
-                    vec![Value::U32(0xff08), Value::U32(14), Value::U32(0)],
-                )?;
-            }
-        } else {
-            emit(
-                conn,
-                path,
-                "DeleteSurroundingText",
-                vec![Value::I32(-(edit.remove as i32)), Value::U32(edit.remove)],
-            )?;
-        }
+        emit(
+            conn,
+            path,
+            "DeleteSurroundingText",
+            vec![Value::I32(-(edit.remove as i32)), Value::U32(edit.remove)],
+        )?;
     }
     if !edit.insert.is_empty() {
-        if forward_deletes {
-            // The client queues ForwardKeyEvent as an ordinary key press and only
-            // runs it on its next main-loop turn; CommitText is applied at once.
-            // Measured 29/11 (GTK3 VTE lane): commit sent immediately ⇒ "tieng"
-            // (the Backspaces ate the new text) — deferred ⇒ "tiếng". Forwarding
-            // the text as key events also orders correctly but GTK warns
-            // "Failed to parse keycode from keyval" for every non-keyboard letter.
-            // DEBT: a timer, not an acknowledgement — see TODO.md (terminal).
-            deferred.push((
-                std::time::Instant::now() + std::time::Duration::from_millis(12),
-                edit.insert,
-            ));
-        } else {
-            emit(conn, path, "CommitText", vec![ibus::text(&edit.insert)])?;
-        }
+        emit(conn, path, "CommitText", vec![ibus::text(&edit.insert)])?;
     }
     Ok(edit.handled)
+}
+/// IBUS_ENGINE_PREEDIT_COMMIT: should the client reset or lose focus, IBus commits
+/// the preedit instead of dropping it, so a half-typed word is never lost.
+const PREEDIT_COMMIT: u32 = 1;
+fn show_preedit(conn: &mut Connection, path: &str, text: &str) -> Result<(), String> {
+    emit(
+        conn,
+        path,
+        "UpdatePreeditText",
+        vec![
+            ibus::text(text),
+            Value::U32(text.chars().count() as u32),
+            Value::Bool(!text.is_empty()),
+            Value::U32(PREEDIT_COMMIT),
+        ],
+    )
+}
+/// Terminal path (Hà 24/11 «chỉnh cho terminal đi»). A terminal cannot have text
+/// deleted: VTE answers DeleteSurroundingText with FALSE, and GTK4's IBus module
+/// drops forwarded Backspace (measured 29/11, Hà's ptyxis: 21 edits, every delete
+/// lost, 17 characters for `tieengs vieetj`). So nothing is rewritten on screen: the
+/// word being composed is the preedit, and only finished text is committed.
+fn apply_preedit(
+    conn: &mut Connection,
+    path: &str,
+    instance: &mut Instance,
+    edit: Edit,
+) -> Result<bool, String> {
+    let mut screen: Vec<char> = instance.preedit.chars().collect();
+    let remove = edit.remove as usize;
+    // Would delete committed text: impossible here, so it can only be a state bug.
+    let underflow = remove > screen.len();
+    screen.truncate(screen.len().saturating_sub(remove));
+    screen.extend(edit.insert.chars());
+    let keep = instance.state.word_chars().min(screen.len());
+    let split = screen.len() - keep;
+    let done: String = screen[..split].iter().collect();
+    let word: String = screen[split..].iter().collect();
+    if instance.trace {
+        // Counts only, never the text.
+        eprintln!(
+            "zkey-native: preedit edit remove={} insert_chars={} commit_chars={} preedit_chars={} underflow={underflow}",
+            edit.remove,
+            edit.insert.chars().count(),
+            split,
+            keep
+        );
+    }
+    let mut shown = instance.preedit.as_str();
+    if !done.is_empty() {
+        if !shown.is_empty() {
+            // Hide first so the finished word is never displayed twice.
+            show_preedit(conn, path, "")?;
+            shown = "";
+        }
+        emit(conn, path, "CommitText", vec![ibus::text(&done)])?;
+    }
+    if word != shown {
+        show_preedit(conn, path, &word)?;
+    }
+    instance.preedit = word;
+    Ok(edit.handled)
+}
+/// Commit the preedit word as it stands, before a key the engine lets through
+/// (Enter, arrows, Ctrl+…) so the terminal receives the text ahead of that key.
+fn settle(conn: &mut Connection, path: &str, instance: &mut Instance) -> Result<(), String> {
+    if instance.preedit.is_empty() {
+        return Ok(());
+    }
+    let word = std::mem::take(&mut instance.preedit);
+    show_preedit(conn, path, "")?;
+    emit(conn, path, "CommitText", vec![ibus::text(&word)])
 }
 fn clear_preedit(conn: &mut Connection, path: &str) -> Result<(), String> {
     emit(
@@ -179,10 +209,18 @@ fn key(
         return Ok(false);
     }
     if state & ((1 << 2) | (1 << 3) | (1 << 7) | (1 << 26) | (1 << 27) | (1 << 28)) != 0 {
+        settle(conn, path, instance)?;
         instance.state.reset();
         return Ok(false);
     }
     if !instance.state.accepts() {
+        settle(conn, path, instance)?;
+        return Ok(false);
+    }
+    let preedit = instance.state.composes_in_preedit();
+    if preedit && !instance.preedit_capable {
+        // A terminal that cannot show preedit has no way to see the word: let it type.
+        instance.state.reset();
         return Ok(false);
     }
     // A person types slower than 8 ms per key; a machine (agent, launcher) arrives
@@ -191,29 +229,33 @@ fn key(
     let now = std::time::Instant::now();
     let gap = instance.last_key.map(|last| now.duration_since(last));
     instance.last_key = Some(now);
-    if instance.state.forwards_deletes()
-        && gap.is_some_and(|gap| gap < std::time::Duration::from_millis(8))
-    {
+    if preedit && gap.is_some_and(|gap| gap < std::time::Duration::from_millis(8)) {
+        settle(conn, path, instance)?;
         instance.state.reset();
         return Ok(false);
     }
-    if !instance.state.forwards_deletes() && !instance.requested {
+    if !preedit && !instance.requested {
         emit(conn, path, "RequireSurroundingText", vec![])?;
         instance.requested = true;
     }
     if value == 0xff08 {
         instance.state.backspace();
+        if preedit && instance.preedit.pop().is_some() {
+            // The word is still preedit: Backspace edits it, the terminal sees nothing.
+            let word = std::mem::take(&mut instance.preedit);
+            show_preedit(conn, path, &word)?;
+            instance.preedit = word;
+            return Ok(true);
+        }
         return Ok(false);
     }
     if value == 0xff1b {
         let edit = instance.state.escape();
-        return apply(
-            conn,
-            path,
-            edit,
-            instance.state.forwards_deletes(),
-            &mut instance.deferred,
-        );
+        return if preedit {
+            apply_preedit(conn, path, instance, edit)
+        } else {
+            apply(conn, path, edit)
+        };
     }
     let unicode = if value & 0xff00_0000 == 0x0100_0000 {
         value & 0x00ff_ffff
@@ -224,14 +266,13 @@ fn key(
         .filter(|c| !c.is_control() && (*c as u32 <= 255 || value & 0xff00_0000 == 0x0100_0000))
     {
         let edit = instance.state.key(c);
-        apply(
-            conn,
-            path,
-            edit,
-            instance.state.forwards_deletes(),
-            &mut instance.deferred,
-        )
+        if preedit {
+            apply_preedit(conn, path, instance, edit)
+        } else {
+            apply(conn, path, edit)
+        }
     } else {
+        settle(conn, path, instance)?;
         instance.state.reset();
         Ok(false)
     }
@@ -269,7 +310,8 @@ fn create_engine(app: &mut Application, params: &[Value]) -> Result<Vec<Value>, 
             experimental: app.experimental,
             latest_type: None,
             last_key: None,
-            deferred: Vec::new(),
+            preedit: String::new(),
+            preedit_capable: false,
         },
     );
     eprintln!("zkey-native: context registered");
@@ -312,6 +354,7 @@ fn engine_method(
                 );
             }
             instance.state.capabilities(caps);
+            instance.preedit_capable = caps & 1 != 0;
             Ok(vec![])
         }
         "SetSurroundingText" => {
@@ -334,7 +377,7 @@ fn engine_method(
                     );
                 }
                 let edit = instance.state.snapshot(&text, cursor, anchor);
-                apply(conn, path, edit, false, &mut instance.deferred)?;
+                apply(conn, path, edit)?;
             } else if instance.trace {
                 eprintln!("zkey-native: surrounding-event protected=true");
             }
@@ -360,7 +403,10 @@ fn engine_method(
                     }
                 }
             }
-            if method == "Reset" {
+            // Preedit was sent in COMMIT mode: on Reset/FocusOut IBus itself commits
+            // it, so the word is now on screen and our buffer must start afresh.
+            let word_left = !std::mem::take(&mut instance.preedit).is_empty();
+            if method == "Reset" && !word_left {
                 instance.state.client_reset();
             } else {
                 instance.state.reset();
@@ -380,8 +426,6 @@ fn engine_method(
             }
             if matches!(method, "FocusOut" | "FocusOutId" | "Disable" | "Destroy") {
                 instance.state.leave_context();
-                // A pending terminal commit must never land in the NEXT field.
-                instance.deferred.clear();
             }
             if instance.trace {
                 eprintln!(
@@ -462,6 +506,8 @@ fn properties(
             let pair = arg(2)?.as_variant()?.as_struct()?;
             let purpose = pair.first().ok_or("Malformed ContentType")?.as_u32()?;
             let hints = pair.get(1).ok_or("Malformed ContentType")?.as_u32()?;
+            // content() drops the buffered word; the terminal must still receive it.
+            settle(conn, path, instance)?;
             instance.state.content(purpose, hints);
             instance.latest_type = Some((purpose, hints));
             if instance.trace {
@@ -716,37 +762,9 @@ pub fn run(experimental: bool, system: bool) -> Result<(), String> {
     serve(app)
 }
 
-fn flush_due(app: &mut Application) -> Result<(), String> {
-    let now = std::time::Instant::now();
-    let mut ready: Vec<(String, String)> = Vec::new();
-    for (path, instance) in app.instances.iter_mut() {
-        let mut pending = Vec::new();
-        for (at, text) in instance.deferred.drain(..) {
-            if at <= now {
-                ready.push((path.clone(), text));
-            } else {
-                pending.push((at, text));
-            }
-        }
-        instance.deferred = pending;
-    }
-    for (path, text) in ready {
-        emit(&mut app.conn, &path, "CommitText", vec![ibus::text(&text)])?;
-    }
-    Ok(())
-}
-
 fn serve(mut app: Application) -> Result<(), String> {
     let outcome = loop {
-        flush_due(&mut app)?;
-        let now = std::time::Instant::now();
-        let timeout = app
-            .instances
-            .values()
-            .flat_map(|instance| instance.deferred.iter().map(|(at, _)| *at))
-            .min()
-            .map(|at| at.saturating_duration_since(now));
-        let message = match app.conn.next_incoming(timeout) {
+        let message = match app.conn.next_incoming(None) {
             Ok(zkey_native::dbus::Incoming::Message(message)) => message,
             Ok(zkey_native::dbus::Incoming::Timeout) => continue,
             Err(_) => break Err("Private IBus disconnected; native engine stopped".to_owned()),

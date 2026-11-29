@@ -185,15 +185,20 @@ impl Session {
     }
     /// Terminals (VTE/ptyxis) declare purpose TERMINAL and publish no surrounding
     /// text, so there is nothing to prove ownership with. Only an explicit switch
-    /// lets the engine compose there, and then it rewrites through the terminal's
-    /// own Backspace (`forward_deletes`) because it answers surrounding deletes
-    /// with FALSE.
+    /// lets the engine compose there, and then the word being typed lives in the
+    /// PREEDIT (nothing on screen to rewrite): VTE answers surrounding deletes with
+    /// FALSE, and GTK4's IBus module drops forwarded Backspace (measured 29/11 on
+    /// Hà's ptyxis: `tieengs vieetj` became 17 characters, every delete lost).
     fn terminal_composes(&self) -> bool {
         self.enabled && self.rewrite_allowed && self.terminal && self.terminal_rewrite
     }
-    /// Edits in this context must delete through forwarded Backspace key events.
-    pub fn forwards_deletes(&self) -> bool {
+    /// The word in this context is shown as preedit and committed once finished.
+    pub fn composes_in_preedit(&self) -> bool {
         self.terminal_composes()
+    }
+    /// Characters of the word still being composed (what the preedit shows).
+    pub fn word_chars(&self) -> usize {
+        self.visible.chars().count()
     }
     pub fn snapshot(&mut self, text: &str, cursor: usize, anchor: usize) -> Edit {
         // Tracking is required even for a TERMINAL context that turns out to send
@@ -996,8 +1001,9 @@ mod tests {
     #[test]
     fn a_terminal_composes_only_with_the_engine_switch_on() {
         // Hà 24/11: TUI/terminal apps publish no snapshot; with the switch on the
-        // engine keeps its own buffer and rewrites the tail through Backspace.
+        // engine keeps its own buffer; the desktop layer shows it as preedit.
         let mut on = terminal_session(true);
+        assert!(on.composes_in_preedit());
         let mut text = String::new();
         let mut removes = 0;
         for key in "tieengs".chars() {
@@ -1007,9 +1013,13 @@ mod tests {
             on.client_reset();
         }
         assert_eq!(text, "tiếng");
-        assert!(removes > 0, "a terminal rewrite needs forwarded deletions");
+        assert!(removes > 0, "marks rewrite the tail of the buffered word");
+        assert_eq!(on.word_chars(), 5, "the whole word is still being composed");
+        assert!(on.key(' ').handled);
+        assert_eq!(on.word_chars(), 0, "a separator ends the word");
         // Reverse control: the shipped default must keep the old bypass.
         let mut off = terminal_session(false);
+        assert!(!off.composes_in_preedit());
         assert!(!off.key('t').handled);
     }
     #[test]
