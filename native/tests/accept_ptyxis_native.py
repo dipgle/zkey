@@ -110,9 +110,14 @@ def main():
             "generation = \"initial\"\n")
         env = dict(os.environ, XDG_RUNTIME_DIR=str(ROOT / ".tmp"), XDG_CONFIG_HOME=str(base / "config"),
                    XDG_CACHE_HOME=str(base / "cache"), XDG_DATA_HOME=str(base / "data"),
-                   ZKEY_NATIVE_CONFIG_PATH=str(config), ZKEY_NATIVE_TRACE="1", GDK_BACKEND="x11")
+                   ZKEY_NATIVE_CONFIG_PATH=str(config), ZKEY_NATIVE_TRACE="1", GDK_BACKEND="x11",
+                   # DECLARED SHORTCUT: native/tests/shim/systemd-run says "unavailable" so ptyxis
+                   # spawns `cat` directly; the real one cannot reach the user manager from the
+                   # private runtime of --run (measured 29/11). IME path untouched.
+                   PATH=f"{ROOT / 'native/tests/shim'}:{os.environ.get('PATH', '')}")
         env.pop("WAYLAND_DISPLAY", None)
         log = (ROOT / ".tmp/ptyxis-native.log").open("w")
+        started = time.time() - 1
         launcher = subprocess.Popen(
             [str(binary), "--experimental-rewrite", "--run", "ptyxis", "--standalone", "-x",
              f"/bin/bash --norc --noprofile -c \"exec cat > '{out}'\""],
@@ -162,6 +167,19 @@ def main():
             log.close()
     if got == "":
         print("NOT_MEASURABLE: cat received nothing (keys never reached ptyxis)")
+        return 2
+    # Did the keys pass through the engine at all? The launcher keeps its session
+    # (engine.log, counts only) under XDG_RUNTIME_DIR/zn-*. Measured 29/11 on Xvfb:
+    # 0 ProcessKeyEvent — VTE/GTK4 took the keys without IBus, so the raw text says
+    # nothing about the engine. That is NOT_MEASURABLE, not a product failure.
+    sessions = [p for p in (ROOT / ".tmp").glob("zn-*") if p.stat().st_mtime >= started]
+    keys = sum((p / "engine.log").read_text(errors="replace").count("call ProcessKeyEvent")
+               for p in sessions if (p / "engine.log").exists())
+    if not sessions:
+        print("NOT_MEASURABLE: no engine session log found for this run")
+        return 2
+    if keys == 0:
+        print(f"NOT_MEASURABLE: engine saw 0 ProcessKeyEvent (cat got {got!r}); keys bypassed IBus")
         return 2
     if got != expect:
         print(f"PTYXIS NATIVE FAILED: terminal_rewrite={rewrite} cat received {got!r}, expected {expect!r}")

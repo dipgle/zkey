@@ -414,6 +414,7 @@
 - Kiểm: Rust 74+8+5+2 · clippy/fmt 0 · Python 90 · `accept-native-matrix.sh` 11/11 (thêm `launcher-tui` BẬT ⇒ `tiếng`, `launcher-tui-off` TẮT ⇒ nguyên văn) harm=0 · `accept-shell-tmux.sh` GATE 0 · plugin bash nhường khi BẬT (đo 2 chiều, probe scratchpad).
 - CHƯA: cài engine; ptyxis GTK4 (thiếu `Vte-3.91`); vim/ssh; hoãn 12 ms dưới tải; Hà gõ thật.
 - Đã đẩy `414b038` (huba). Sau đó viết `native/tests/accept_ptyxis_native.py` (ptyxis thật + engine native, `cat` nhận gì): **exit 2 cả hai chiều** — ptyxis map cửa sổ nhưng không spawn lệnh dưới `zkey-native --run` (`cat_processes=0`); ptyxis trần trên Xvfb chạy lệnh được. Chưa truy gốc (nghi bus riêng/ptyxis-agent).
+- 13:xx truy tiếp: probe scratchpad tách từng biến môi trường của `--run` ⇒ chỉ `XDG_RUNTIME_DIR` riêng làm ptyxis không chạy lệnh; strace: `ptyxis-agent` → `systemd-run --user --scope …`. Shim `native/tests/shim/systemd-run` (exit 1, khai báo đi tắt) ⇒ đối chứng 3 chiều base `ran` / runtime riêng `NONE` / +shim `ran`. Bài ptyxis chạy được nhưng engine 0 `ProcessKeyEvent` ⇒ bài sửa thành exit 2 «keys bypassed IBus» thay vì báo ĐỎ oan (BẬT ⇒ `tieengs` lúc đầu trông như lỗi sản phẩm).
 - **Vi phạm luật (tự khai):** một lần sửa `accept_ptyxis_native.py` bằng `python3 - <<EOF` (heredoc) thay tool Edit; đã kiểm lại bằng `grep` dòng đổi đúng.
 
 

@@ -1,0 +1,9 @@
+#!/bin/bash
+# TEST-ONLY shim (declared shortcut, used by native/tests/accept_ptyxis_native.py).
+# ptyxis-agent spawns the terminal's child through `systemd-run --user --scope`,
+# which looks for the user manager under XDG_RUNTIME_DIR. `zkey-native --run`
+# gives the app a PRIVATE runtime dir, so the real systemd-run fails silently and
+# ptyxis runs nothing (measured 29/11: strace shows the call; plain ptyxis with any
+# non-standard XDG_RUNTIME_DIR ⇒ no child). Answering "unavailable" makes ptyxis
+# spawn the child directly. Affects only how the shell is started, not the IME path.
+exit 1
