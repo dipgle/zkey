@@ -425,6 +425,17 @@
 - Lane `launcher-tui` lần đầu ĐỎ (bài đọc màn hình khi từ còn preedit) ⇒ bài kiểm sửa: hết từ bằng space/Enter, thêm `tieengs⌫f→tiền`, cấm chữ thô trước khi hết từ. Đối chứng cấy `settle` rỗng ⇒ ĐỎ (`tiếng \n` — `việt` mất). Kiểm: Rust 74+8+5+2 · clippy/fmt 0 · Python 90 · ma trận 11/11 harm 0.
 - **Vi phạm luật (tự khai):** 5 chỗ thay cơ học trong `desktop.rs` bằng `python3 - <<EOF` (assert mỗi chuỗi khớp đúng 1 lần) thay tool Edit.
 
+## 2026-11-30 01:1x–05:3x — Cài bản preedit; tự kiểm ptyxis GTK4 trên Wayland riêng
+
+- Hà «Cài»: `native-ime.py disable` (0) → `enable --trace` (0); bản cài = build `c32efcdf…`; `terminal_rewrite = true` còn; `accept-installed.sh` GATE 0 (5/5). Cửa sổ thử trên desktop chờ 30′ không ai gõ ⇒ Hà «tự làm tự kiểm đi» ⇒ đóng cửa sổ thử (`systemctl --user stop`).
+- Cổng mới `native/tests/accept_wayland_ptyxis.py`: trong `zkey-native --run`, `gnome-shell --headless --wayland --no-x11 --virtual-monitor` + ptyxis `cat > OUT` (`GTK_IM_MODULE=ibus`, `GDK_BACKEND=wayland`), phím qua `org.gnome.Mutter.RemoteDesktop` trên bus riêng. Các bẫy gặp theo thứ tự (đo, không suy):
+  1. **Chạm máy thật:** lượt 1 shell riêng dùng bus hệ thống thật ⇒ log `Will monitor session 2`, `Registering session/display with GDM`. Đo ngay: gnome-shell 2130 (2 ngày), session 2 active, IBus/portal/engine còn ⇒ không hỏng thấy được. Chặn: bus «hệ thống» = `dbus-daemon` riêng rỗng (lượt sau: `ServiceUnknown … DisplayManager`).
+  2. 0 `ProcessKeyEvent` dù `im_module=ibus`, cửa sổ active, ô chữ focus (thăm dò `wayland_entry_app.py`; strace app: CreateInputContext/FocusIn có, ProcessKeyEvent 0); `GTK_IM_MODULE=wayland` cũng 0 ⇒ gốc chung: shell riêng không có input source (GSettings memory) ⇒ đặt IBus về xkb, engine `Disable`. Sửa: keyfile riêng `sources=[('ibus','zkey-native')]` ⇒ 29 phím tới engine.
+  3. Phím vào ô tìm kiếm overview (ngữ cảnh có surrounding) ⇒ tắt overview cả trước và sau khi cửa sổ mở, đọc lại `OverviewActive=false` (không thì exit 2).
+  4. Phím đầu sau `Start` bị nuốt (13/14 cả khi thô) ⇒ chạm Shift mồi.
+- Kết quả: BẬT ⇒ `tiếng việt`; TẮT ⇒ `tieengs vieetj`; **engine cũ 310ab14 (worktree `.tmp`, đã gỡ) ⇒ `tieêngếng vieêtệt` 17 ký tự = đúng lỗi Hà 29/11** ⇒ cổng đỏ được và tái hiện lỗi thật.
+- `accept-native-matrix.sh`: thêm 2 lane; **phép đo mù sửa**: mã thoát cũ chỉ theo cổng hại (lane đỏ vẫn 0). Nay đỏ ⇒ 1, KĐĐ ⇒ 2, không lane nào ⇒ 2. Đối chứng: `ZKEY_NATIVE_BINARY=/nonexistent` ⇒ 2; engine cũ ⇒ 1; trọn ma trận **13/13** exit 0 harm 0. Python 90 OK.
+
 
 
 

@@ -29,7 +29,12 @@ lane() {  # name, script, env assignments...
     > "$ROOT/.tmp/matrix-$name.log" 2>&1
   local code=$?
   echo "LANE $name exit=$code  $(grep -E '^PASS|FAILED|NOT_MEASURABLE' "$ROOT/.tmp/matrix-$name.log" | head -2 | cut -c1-200 | tr '\n' '|')"
+  # Blind spot fixed 30/11: the matrix exit used to reflect ONLY the harm gate, so a red
+  # lane still ended in exit 0. Red (any code but 0/2) beats not-measurable (2).
+  lanes=$((lanes + 1))
+  if [ "$code" = 2 ]; then unmeasured=$((unmeasured + 1)); elif [ "$code" != 0 ]; then red=$((red + 1)); fi
 }
+lanes=0 red=0 unmeasured=0
 lane launcher         native/tests/accept_launcher.py
 lane launcher-vte     native/tests/accept_launcher.py  ZKEY_NATIVE_VTE=1
 lane launcher-health  native/tests/accept_launcher.py  ZKEY_NATIVE_HEALTH_FAULT=1
@@ -44,6 +49,11 @@ lane component-gtk3   native/tests/accept_desktop.py   ZKEY_NATIVE_COMPONENT_MOD
 lane component-gtk4   native/tests/accept_desktop.py   ZKEY_NATIVE_COMPONENT_MODE=1 ZKEY_NATIVE_GTK4=1
 # N05 (toolkit level): key → GtkEntry text, xkb vs zkey, with a harness-injected slow arm.
 lane latency          native/tests/accept_latency.py
+# Hà's real terminal path: ptyxis (GTK4 VTE) on a private headless WAYLAND GNOME Shell,
+# GTK_IM_MODULE=ibus, keys via Mutter RemoteDesktop. The forward-Backspace engine
+# (310ab14) is red here exactly as on Hà's desktop: 'tieêngếng vieêtệt'.
+lane wayland-ptyxis     native/tests/accept_wayland_ptyxis.py ZKEY_NATIVE_TERMINAL_REWRITE=1
+lane wayland-ptyxis-off native/tests/accept_wayland_ptyxis.py ZKEY_NATIVE_TERMINAL_REWRITE=0
 # Deliberate leak used to prove the harm gate above CAN go red (run on demand, cleans up after).
 if [ "${ONLY:-}" = self-test-leak ]; then
   systemctl --user set-environment XDG_CACHE_HOME=/tmp/zkey-gate-probe
@@ -70,5 +80,8 @@ if [ "${ONLY:-}" = self-test-leak ]; then
   systemctl --user unset-environment XDG_CACHE_HOME
   echo "self-test-leak: XDG_CACHE_HOME removed again; gate must have been red"
 fi
-echo "MATRIX_DONE harm=$harm"
+echo "MATRIX_DONE harm=$harm lanes=$lanes red=$red not_measurable=$unmeasured"
 [ "$harm" = 0 ] || exit 1
+[ "$red" = 0 ] || exit 1
+[ "$unmeasured" = 0 ] || exit 2
+[ "$lanes" -gt 0 ] || exit 2  # ONLY= matched nothing: nothing was measured
