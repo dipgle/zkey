@@ -70,6 +70,9 @@ pub struct Session {
     blind: bool,
     /// Content type the client last announced (purpose, hints).
     content_type: Option<(u32, u32)>,
+    /// Compose inside TERMINAL contexts that publish no surrounding text (Hà 24/11).
+    /// Off unless the settings say so: a terminal cannot reveal a password prompt.
+    terminal_rewrite: bool,
 }
 
 impl Session {
@@ -102,6 +105,7 @@ impl Session {
             reports_caret: false,
             blind: false,
             content_type: None,
+            terminal_rewrite: false,
         }
     }
     pub fn reset(&mut self) {
@@ -139,6 +143,7 @@ impl Session {
         self.enabled = config.enabled;
         self.max_keys = config.max_word_keys;
         self.rewrite_allowed = experimental || config.experimental_rewrite;
+        self.terminal_rewrite = config.terminal_rewrite;
         self.reset();
         self.committed = None;
     }
@@ -176,7 +181,19 @@ impl Session {
     /// Keys are composed only when the client also proves it can be edited (surrounding
     /// text) in a TERMINAL context; otherwise the engine keeps its hands off.
     pub fn accepts(&self) -> bool {
-        self.tracks() && (!self.terminal || self.snapshot.is_some())
+        self.terminal_composes() || (self.tracks() && (!self.terminal || self.snapshot.is_some()))
+    }
+    /// Terminals (VTE/ptyxis) declare purpose TERMINAL and publish no surrounding
+    /// text, so there is nothing to prove ownership with. Only an explicit switch
+    /// lets the engine compose there, and then it rewrites through the terminal's
+    /// own Backspace (`forward_deletes`) because it answers surrounding deletes
+    /// with FALSE.
+    fn terminal_composes(&self) -> bool {
+        self.enabled && self.rewrite_allowed && self.terminal && self.terminal_rewrite
+    }
+    /// Edits in this context must delete through forwarded Backspace key events.
+    pub fn forwards_deletes(&self) -> bool {
+        self.terminal_composes()
     }
     pub fn snapshot(&mut self, text: &str, cursor: usize, anchor: usize) -> Edit {
         // Tracking is required even for a TERMINAL context that turns out to send
@@ -452,7 +469,14 @@ impl Session {
             self.committed = None;
             return Edit::default();
         }
-        if self.reset_pending {
+        if self.terminal_composes() {
+            // A terminal publishes no snapshot, so our own buffer is the only
+            // record of the word: a client Reset must not drop it, and every key
+            // rewrites the tail through forwarded Backspaces.
+            self.reset_pending = false;
+            self.blind = true;
+            self.origin = None;
+        } else if self.reset_pending {
             // A Reset means the client dropped its IM state, not that the field is
             // empty. Keep our word only for a client that has shown us the field but
             // never republishes it (the snapshot that follows a Reset must prove the
@@ -957,6 +981,44 @@ mod tests {
             edit.remove, 0,
             "selection => never delete what we did not see"
         );
+    }
+    fn terminal_session(switch: bool) -> Session {
+        let mut s = Session::new(ToneStyle::Modern, true, 256, true);
+        let config = crate::config::Config {
+            terminal_rewrite: switch,
+            ..Default::default()
+        };
+        s.configure(&config, true);
+        s.capabilities(9); // VTE/ptyxis: no surrounding-text capability bit.
+        s.content(10, 0);
+        s
+    }
+    #[test]
+    fn a_terminal_composes_only_with_the_engine_switch_on() {
+        // Hà 24/11: TUI/terminal apps publish no snapshot; with the switch on the
+        // engine keeps its own buffer and rewrites the tail through Backspace.
+        let mut on = terminal_session(true);
+        let mut text = String::new();
+        let mut removes = 0;
+        for key in "tieengs".chars() {
+            let edit = on.key(key);
+            assert!(edit.handled, "switch on: every key belongs to the engine");
+            removes += apply_edit(&mut text, &edit);
+            on.client_reset();
+        }
+        assert_eq!(text, "tiếng");
+        assert!(removes > 0, "a terminal rewrite needs forwarded deletions");
+        // Reverse control: the shipped default must keep the old bypass.
+        let mut off = terminal_session(false);
+        assert!(!off.key('t').handled);
+    }
+    #[test]
+    fn a_terminal_password_field_stays_closed_even_with_the_switch_on() {
+        let mut s = terminal_session(true);
+        s.content(8, 0);
+        assert!(!s.key('a').handled);
+        assert!(!s.key('s').handled);
+        assert_eq!(s.snapshot("as", 2, 2), Edit::default());
     }
     #[test]
     fn client_reset_after_every_commit_keeps_the_word_composable() {

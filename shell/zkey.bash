@@ -22,6 +22,15 @@
 [[ $- == *i* ]] || return 0
 [[ -n ${ZKEY_LOADED-} ]] && return 0
 
+# Hà 24/11: when the ENGINE composes terminals itself (`terminal_rewrite = true`),
+# this plugin must stand down or every word is composed twice — once here and once
+# by the engine. The engine cannot tell a prompt from a TUI, so the switch decides
+# which of the two owns the whole terminal.
+zkey_cfg=${ZKEY_NATIVE_CONFIG_PATH:-${XDG_CONFIG_HOME:-$HOME/.config}/zkey-native/config.toml}
+if [[ -r $zkey_cfg ]] && grep -qE '^[[:space:]]*terminal_rewrite[[:space:]]*=[[:space:]]*true([[:space:]]*#.*)?$' "$zkey_cfg"; then
+    return 0
+fi
+
 ZKEY_HOME=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 ZKEY_MODE=${ZKEY_MODE:-all}      # all | quoted | off
 ZKEY_TONE=${ZKEY_TONE:-m}        # m = modern (hoà), c = classic (hòa)

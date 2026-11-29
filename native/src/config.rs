@@ -17,6 +17,10 @@ pub struct Config {
     pub max_word_keys: usize,
     pub experimental_rewrite: bool,
     pub webkit_compat: bool,
+    /// Hà 24/11: compose inside TERMINAL contexts, which publish no surrounding
+    /// text. Off by default: a terminal cannot say whether it is showing a
+    /// password prompt, so the risk is the owner's to take.
+    pub terminal_rewrite: bool,
     pub generation: String,
 }
 impl Default for Config {
@@ -27,6 +31,7 @@ impl Default for Config {
             max_word_keys: HARD_KEY_LIMIT,
             experimental_rewrite: false,
             webkit_compat: false,
+            terminal_rewrite: false,
             generation: "initial".into(),
         }
     }
@@ -60,6 +65,7 @@ impl Config {
                 "enabled" => config.enabled = boolean(value)?,
                 "experimental_rewrite" => config.experimental_rewrite = boolean(value)?,
                 "webkit_compat" => config.webkit_compat = boolean(value)?,
+                "terminal_rewrite" => config.terminal_rewrite = boolean(value)?,
                 "tone_style" => {
                     config.style = match value {
                         "\"modern\"" => ToneStyle::Modern,
@@ -96,7 +102,7 @@ impl Config {
     }
     pub fn encode(&self) -> String {
         format!(
-            "schema = 1\nenabled = {}\ntone_style = \"{}\"\nmax_word_keys = {}\nexperimental_rewrite = {}\nwebkit_compat = {}\ngeneration = \"{}\"\n",
+            "schema = 1\nenabled = {}\ntone_style = \"{}\"\nmax_word_keys = {}\nexperimental_rewrite = {}\nwebkit_compat = {}\nterminal_rewrite = {}\ngeneration = \"{}\"\n",
             self.enabled,
             if self.style == ToneStyle::Modern {
                 "modern"
@@ -106,6 +112,7 @@ impl Config {
             self.max_word_keys,
             self.experimental_rewrite,
             self.webkit_compat,
+            self.terminal_rewrite,
             self.generation
         )
     }
@@ -193,7 +200,7 @@ pub fn save(path: &Path, config: &Config) -> Result<SaveOutcome, String> {
         .duration_since(std::time::UNIX_EPOCH)
         .map_err(|_| "System clock predates epoch")?
         .as_millis();
-    writeln!(journal,"intent {id} epoch_ms={epoch} actor={actor} enabled={} tone={:?} max_keys={} experimental={} webkit_compat={}",new.enabled,new.style,new.max_word_keys,new.experimental_rewrite,new.webkit_compat)
+    writeln!(journal,"intent {id} epoch_ms={epoch} actor={actor} enabled={} tone={:?} max_keys={} experimental={} webkit_compat={} terminal_rewrite={}",new.enabled,new.style,new.max_word_keys,new.experimental_rewrite,new.webkit_compat,new.terminal_rewrite)
         .and_then(|_|journal.sync_all()).map_err(|_|"Cannot persist settings audit intent; nothing saved")?;
     let temporary = directory.join(format!(".config-{id}.tmp"));
     let outcome = (|| -> Result<(), String> {

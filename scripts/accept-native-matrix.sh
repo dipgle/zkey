@@ -33,6 +33,9 @@ lane() {  # name, script, env assignments...
 lane launcher         native/tests/accept_launcher.py
 lane launcher-vte     native/tests/accept_launcher.py  ZKEY_NATIVE_VTE=1
 lane launcher-health  native/tests/accept_launcher.py  ZKEY_NATIVE_HEALTH_FAULT=1
+# Terminal TUI (`cat` in VTE, no shell plugin): switch on ⇒ "tiếng"; switch off ⇒ raw (reverse control).
+lane launcher-tui     native/tests/accept_launcher.py  ZKEY_NATIVE_TUI=1 ZKEY_NATIVE_TERMINAL_REWRITE=1
+lane launcher-tui-off native/tests/accept_launcher.py  ZKEY_NATIVE_TUI=1 ZKEY_NATIVE_TERMINAL_REWRITE=0
 lane desktop-gtk3     native/tests/accept_desktop.py
 lane desktop-gtk4     native/tests/accept_desktop.py   ZKEY_NATIVE_GTK4=1
 lane desktop-settings native/tests/accept_desktop.py   ZKEY_NATIVE_SETTINGS=1

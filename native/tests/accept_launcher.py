@@ -130,6 +130,33 @@ def run():
             while time.monotonic()<until and 'same' not in screen() and 'different' not in screen():pump(.03)
             if 'same' not in screen() or 'different' in screen():raise AssertionError('Native engine changed the synthetic ECHO-off secret')
             print('PASS native VTE: ECHO-off synthetic secret invisible and unchanged; not terminal Telex support')
+        if os.environ.get('ZKEY_NATIVE_TUI')=='1':
+            gi.require_version('Vte','2.91')
+            from gi.repository import Vte
+            terminal=Vte.Terminal();terminal.set_size_request(-1,120)
+            box.pack_start(terminal,True,True,0);window.resize(660,430);window.show_all()
+            shell_env=[f'{k}={v}' for k,v in os.environ.items() if k in ('PATH','LANG','LC_ALL','HOME')]
+            # `cat` echoes the pty input verbatim: no readline, no shell plugin —
+            # exactly the TUI case (vim/ssh) where only the engine can compose.
+            terminal.spawn_async(Vte.PtyFlags.DEFAULT,str(session),['/bin/bash','--norc','--noprofile','-c','exec cat'],shell_env,
+                GLib.SpawnFlags.DEFAULT,None,None,-1,None,lambda *_:None)
+            def screen2():
+                value=terminal.get_text_format(Vte.Format.TEXT)
+                if value is None:raise RuntimeError('Cannot read the actual VTE screen')
+                return value
+            key('Tab')
+            if not terminal.has_focus():raise AssertionError('Real Tab did not focus the TUI terminal')
+            pump(.4)
+            for k in 'tieengs':key(k)          # human pace: 25 ms > the 8 ms machine gate
+            pump(.6)
+            seen=screen2()
+            if os.environ.get('ZKEY_NATIVE_TERMINAL_REWRITE')=='1':
+                if 'tiếng' not in seen:raise AssertionError(f'Terminal with terminal_rewrite=1 did not compose: {seen!r}')
+                print('PASS native terminal TUI: terminal_rewrite=1 composes "tieengs" -> "tiếng" through forwarded Backspace + commit')
+            else:
+                if 'tieengs' not in seen or 'tiếng' in seen:
+                    raise AssertionError(f'Terminal with terminal_rewrite=0 must stay raw: {seen!r}')
+                print('PASS native terminal TUI: terminal_rewrite=0 keeps "tieengs" raw (reverse control)')
         if warnings:raise AssertionError(f'Native GTK client warnings: {warnings}')
         subprocess.run([sys.executable,str(ROOT/'native/tests/capture.py'),str(ROOT/'.tmp/native-launcher.png')],check=True)
         trace=(session/'engine.log').read_text()
@@ -166,6 +193,11 @@ def main():
                      XDG_CACHE_HOME=str(config/'cache'),XDG_DATA_HOME=str(config/'data'),
                      ZKEY_NATIVE_CONFIG_PATH=str(config/'preferences.toml'),ZKEY_NATIVE_TRACE='1',
                      ZKEY_NATIVE_ACCEPT_BUILD=json.dumps(source_info))
+            if os.environ.get('ZKEY_NATIVE_TERMINAL_REWRITE')=='1':
+                (config/'preferences.toml').write_text(
+                    'schema = 1\nenabled = true\ntone_style = "modern"\nmax_word_keys = 256\n'
+                    'experimental_rewrite = true\nwebkit_compat = false\nterminal_rewrite = true\n'
+                    'generation = "initial"\n')
             process=subprocess.run([str(binary),'--experimental-rewrite','--run',sys.executable,str(Path(__file__).resolve()),'--inside'],
                                    env=env,text=True,capture_output=True)
             print(process.stdout,end='');print(process.stderr,end='',file=sys.stderr)

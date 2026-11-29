@@ -9,7 +9,7 @@ use zkey_native::{
     notify,
 };
 
-const KEYS: &str = "enabled, tone_style (modern|traditional), max_word_keys (8..256), experimental_rewrite, webkit_compat";
+const KEYS: &str = "enabled, tone_style (modern|traditional), max_word_keys (8..256), experimental_rewrite, webkit_compat, terminal_rewrite";
 
 fn boolean(value: &str) -> Result<bool, String> {
     match value {
@@ -35,6 +35,7 @@ pub fn apply_edits(mut base: Config, edits: &[String]) -> Result<Config, String>
             "enabled" => base.enabled = boolean(value)?,
             "experimental_rewrite" => base.experimental_rewrite = boolean(value)?,
             "webkit_compat" => base.webkit_compat = boolean(value)?,
+            "terminal_rewrite" => base.terminal_rewrite = boolean(value)?,
             "tone_style" => {
                 base.style = match value {
                     "modern" => ToneStyle::Modern,
@@ -91,9 +92,19 @@ pub fn set(edits: &[String]) -> Result<(), String> {
         Ok(config) => (config, false),
         Err(_) => (Config::default(), true),
     };
+    let terminal_before = base.terminal_rewrite;
     let config = apply_edits(base, edits)?;
     match config::save(&path, &config)? {
         SaveOutcome::Applied => {
+            if config.terminal_rewrite != terminal_before {
+                let message = terminal_switch_message(config.terminal_rewrite);
+                println!("{message}");
+                // Visible on the desktop too; a failed notification is reported, the
+                // saved setting stands (the line above already told the person).
+                if let Err(error) = alert(message) {
+                    eprintln!("zkey-native: notification not delivered: {error}");
+                }
+            }
             println!(
                 "Đã lưu{}. Kiểu dấu áp dụng khi đổi ô nhập; cầu nối WebKit từ lần mở ứng dụng tiếp theo. Không đổi bộ gõ hệ thống.",
                 if repaired {
@@ -130,6 +141,16 @@ pub fn default_entry() -> Result<(), String> {
     notify::send("zkey native — Thiết lập", &body, false)
         .map(|_| ())
         .map_err(|e| format!("Cannot show settings: {e}"))
+}
+
+/// What changes when the terminal switch flips. A terminal cannot tell the engine it
+/// is showing a password prompt, so turning it on is the owner's informed choice.
+fn terminal_switch_message(on: bool) -> &'static str {
+    if on {
+        "Gõ tiếng Việt trong terminal: BẬT. Terminal không báo được dấu nhắc mật khẩu (sudo, ssh, read -s) — mật khẩu gõ lúc này sẽ bị ghép dấu (as ⇒ á). Tắt: zkey-native --set terminal_rewrite=false. Plugin bash tự nhường cho bộ gõ khi bật."
+    } else {
+        "Gõ tiếng Việt trong terminal: TẮT. Phím vào terminal nguyên văn; plugin bash (nếu nạp) ghép dấu ở dấu nhắc."
+    }
 }
 
 /// Visible warning: a critical desktop notification. Err when it could not be delivered.

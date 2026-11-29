@@ -1,13 +1,11 @@
-# zkey/core — native (23/11)
+# zkey/core — native (29/11)
 
-ĐÃ CÀI (engine = build `0db0b4dd…`, `native-ime.py` 0/0):
-(1) **Bộ đệm từ đầu tiên** (Hà duyệt 22/11, `session.rs`): `published`/`reports_caret`/`blind` — `Reset` sau commit chỉ xoá từ khi app đã từng gửi lại snapshot; ngữ cảnh câm giữ bộ đệm riêng và ghép tiếp (`tieengs→tiếng`, `mowis→mới`); snapshot sai `owns()`/FocusOut/đổi ContentType/phím không in ⇒ xoá; chưa từng có snapshot ⇒ không đoán. Test RED→GREEN 4+5; `accept_silent_context.py` (2 chiều).
-(2) **Terminal `sawc`:** tách `valid_syllable` (hình thái) ↔ `spell_ok` (chính tả Hà) ⇒ `sawc→săc`, `sawcs→sắc`, `uwt→ưt` (cố ý); `status`/`git` nguyên.
-(3) **Phím hình muộn trong cụm** (Hà 23/11, `ddaua` ra `đaua` trên Firefox): `reshape` áp `a/e/o` vào nguyên âm khớp gần nhất khi **cả trước và sau phím đều đánh vần được** ⇒ `đau+a→đâu`, `au+a→âu`, `oi+o→ôi`; giữ `queue`, `aoa`, `eue`.
-(4) **Cổng:** `accept-editor.py` retry AT-SPI 20 lượt → `NOT_MEASURABLE` exit 2 (sai thật = 1); `accept-xvfb.sh` thôi đếm key-state khi 2. Đối chứng: 0 / 2 (cấy lỗi) / 1 (`sync=0`).
-(5) **Tên phiên + `.inbox`** là việc huba: phiếu `.tmp/phieu-huba-dat-ten-20261123.md` đã chuyển phiên huba `ses_df863a01…`; zkey không sửa.
-(6) Đo 23/11: Rust **72+8+5+2** · clippy/fmt 0 · Python 90 · `accept-installed` 5/5 · tmux 10/10 · matrix 9/9 (`harm=0`, p95 2,14 ms) · `accept-xvfb` 0 · QG xanh.
+ĐÃ CÀI trước đó (engine `0db0b4dd…`, 23/11): bộ đệm từ đầu tiên · terminal `sawc` · phím hình muộn `ddaua→đâu` · cổng AT-SPI exit 2.
 
-CHƯA ĐO (cần Hà): gõ lại `ddaua`/`tieengs`/`mowis` bằng mắt (Files, Telegram, Firefox); N05 key→pixel; TUI.
-VIỆC KẾ: (1) Hà gõ thật; (2) Firefox thật khi có WM; (3) TUI + bỏ cấm Backspace chờ Hà; (4) dataset chờ Hà tích.
-Nền: KHÔNG. Luật: nhãn `zkey`, CẤM `cd` trần; env phiên `XDG_*=…/.opencode-acc8/*` + `ZKEY_MODE=off` ⇒ `env -u`.
+MỚI 29/11 (commit, CHƯA cài): **công tắc `terminal_rewrite`** (Hà 24/11 «chỉnh cho terminal đi») — engine ghép trong terminal/TUI bằng Backspace forward + commit hoãn 12 ms; mặc định TẮT; `--set` báo rủi ro mật khẩu; plugin bash nhường khi BẬT.
+- Gốc lỗi bản dở 24/11: `ForwardKeyEvent` thiếu tham số `state` ⇒ ibus-daemon bỏ ⇒ `tieêngếng`. Sửa ⇒ lane `launcher-tui` `tiếng`, `launcher-tui-off` nguyên văn.
+- Đo: Rust 74+8+5+2 · clippy/fmt 0 · Python 90 · ma trận 11/11 harm=0 · tmux GATE 0.
+
+CHƯA ĐO: ptyxis (GTK4 VTE — thiếu typelib Vte-3.91), vim/ssh; Hà gõ thật; hoãn 12 ms dưới tải.
+VIỆC KẾ: (1) cài engine mới (`native-ime.py`) + `accept-installed.sh`; (2) Hà `zkey-native --set terminal_rewrite=true` rồi gõ trong ptyxis/vim; (3) thay hoãn-theo-giờ bằng xác nhận nếu đo được đảo thứ tự; (4) việc cũ: Hà gõ `ddaua`/`tieengs`/`mowis` (Files/Telegram/Firefox), dataset.
+Nền: KHÔNG. Luật: nhãn `zkey`, CẤM `cd` trần; cargo `--manifest-path native/Cargo.toml`.

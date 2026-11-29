@@ -406,6 +406,14 @@
 - Đo: unit `a_late_shape_key_reaches_the_matching_vowel_of_the_cluster` (RED `đaua` → GREEN `đâu`); Rust **72+8+5+2**, clippy 0, fmt 0; engine cài lại `0db0b4dd…` (cài = build); `accept-installed.sh` **5/5** (firefox-pattern + silent-context thêm ca `ddaua⇒đâu`, removes=2; đối chứng không snapshot ⇒ `ddaua`, 0 delete); `accept-shell-tmux.sh` 10/10; matrix **9/9** (`harm=0`, latency p95 2,14 ms).
 - Cần Hà: gõ lại `ddaua` trong Firefox bằng mắt (engine mới đã cài).
 
+## 2026-11-29 12:3x — Terminal TUI: hoàn tất bản dở 24/11 (công tắc `terminal_rewrite`)
+
+- Vào phiên thấy 7 tệp `M` + 1 tệp mới (mtime 24/11 21:34–22:02). Đo người viết: phiên opencode `ses_dfef9718…` («Zkey project handoff continuation», cập nhật cuối 24/11 22:02:17, lời cuối `Step interrupted`), Hà giao lúc 21:17 «chỉnh cho terminal đi». Không tiến trình nào còn giữ cây.
+- Gốc lỗi (lane cũ ĐỎ `tieêngếng`): `ibus.log` của phiên giữ lại có `GLib-CRITICAL … format string '(uuu)' … given value has a type of '(uu)'` ×4 — `ForwardKeyEvent` thiếu `state` nên ibus-daemon bỏ mọi Backspace. Phiên 24/11 hiểu nhầm là đua thứ tự.
+- Đo thêm sau khi sửa chữ ký: (a) commit ngay ⇒ ĐỎ `tieng` ⇒ hoãn commit là cần; (b) gửi chữ bằng ForwardKeyEvent ⇒ ghép đúng nhưng GTK cảnh báo `Failed to parse keycode from keyval ea/1001ebf` ⇒ bỏ; (c) trace `forwarded_mask` (chỉ bit) ⇒ 0/538 phím forward quay lại ⇒ bỏ bộ đếm nuốt-Backspace-250 ms (sẽ nuốt Backspace thật).
+- Kiểm: Rust 74+8+5+2 · clippy/fmt 0 · Python 90 · `accept-native-matrix.sh` 11/11 (thêm `launcher-tui` BẬT ⇒ `tiếng`, `launcher-tui-off` TẮT ⇒ nguyên văn) harm=0 · `accept-shell-tmux.sh` GATE 0 · plugin bash nhường khi BẬT (đo 2 chiều, probe scratchpad).
+- CHƯA: cài engine; ptyxis GTK4 (thiếu `Vte-3.91`); vim/ssh; hoãn 12 ms dưới tải; Hà gõ thật.
+
 
 
 

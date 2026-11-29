@@ -599,6 +599,12 @@ fn effective_uid() -> Result<String, String> {
         .ok_or_else(|| "Cannot parse process uid".into())
 }
 
+/// Result of a timed read: a message, or "nothing arrived before the deadline".
+pub enum Incoming {
+    Message(Message),
+    Timeout,
+}
+
 pub struct Connection {
     stream: UnixStream,
     serial: u32,
@@ -714,6 +720,9 @@ impl Connection {
         self.stream
             .read_exact(&mut head)
             .map_err(|_| "D-Bus connection closed")?;
+        self.read_body(head)
+    }
+    fn read_body(&mut self, head: [u8; 16]) -> Result<Message, String> {
         let body_len = u32::from_le_bytes([head[4], head[5], head[6], head[7]]) as usize;
         let fields_len = u32::from_le_bytes([head[12], head[13], head[14], head[15]]) as usize;
         let header_len = 16usize
@@ -740,6 +749,49 @@ impl Connection {
             Some(message) => Ok(message),
             None => self.read_message(),
         }
+    }
+    /// Next incoming message, or `Timeout` when `timeout` expires with nothing on
+    /// the wire. Used to flush a terminal rewrite's commit AFTER the client has
+    /// processed the forwarded Backspace events (ordering, measured 24/11).
+    pub fn next_incoming(&mut self, timeout: Option<Duration>) -> Result<Incoming, String> {
+        if let Some(message) = self.pending.pop_front() {
+            return Ok(Incoming::Message(message));
+        }
+        let mut head = [0u8; 16];
+        if let Some(limit) = timeout {
+            self.stream
+                .set_read_timeout(Some(limit))
+                .map_err(|_| "Cannot set D-Bus timeout")?;
+        }
+        let mut got = 0;
+        let outcome = loop {
+            match self.stream.read(&mut head[got..got + 1]) {
+                Ok(0) => break Err("D-Bus connection closed".to_string()),
+                Ok(_) => {
+                    got += 1;
+                    if got == head.len() {
+                        break Ok(());
+                    }
+                    // Once a message has started, finish it without a deadline:
+                    // a half-read message would desynchronise the stream.
+                    let _ = self.stream.set_read_timeout(None);
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                    ) && got == 0 =>
+                {
+                    let _ = self.stream.set_read_timeout(None);
+                    return Ok(Incoming::Timeout);
+                }
+                Err(_) => break Err("D-Bus connection closed".to_string()),
+            }
+        };
+        let _ = self.stream.set_read_timeout(None);
+        outcome?;
+        self.read_body(head).map(Incoming::Message)
     }
     /// Synchronous call. Unrelated messages that arrive meanwhile are kept for `next_message`.
     pub fn call(
