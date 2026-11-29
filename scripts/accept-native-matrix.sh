@@ -54,6 +54,10 @@ lane latency          native/tests/accept_latency.py
 # (310ab14) is red here exactly as on Hà's desktop: 'tieêngếng vieêtệt'.
 lane wayland-ptyxis     native/tests/accept_wayland_ptyxis.py ZKEY_NATIVE_TERMINAL_REWRITE=1
 lane wayland-ptyxis-off native/tests/accept_wayland_ptyxis.py ZKEY_NATIVE_TERMINAL_REWRITE=0
+# Full-screen TUI: vi in that ptyxis — insert, Esc, :wq. An engine that swallows Esc is red.
+lane wayland-vi         native/tests/accept_wayland_ptyxis.py ZKEY_NATIVE_TERMINAL_REWRITE=1 ZKEY_WL_TUI=vi
+# Machine-speed typing stays literal with the switch on (per-word burst rule; red without it).
+lane wayland-burst      native/tests/accept_wayland_ptyxis.py ZKEY_NATIVE_TERMINAL_REWRITE=1 ZKEY_WL_BURST=1
 # Deliberate leak used to prove the harm gate above CAN go red (run on demand, cleans up after).
 if [ "${ONLY:-}" = self-test-leak ]; then
   systemctl --user set-environment XDG_CACHE_HOME=/tmp/zkey-gate-probe

@@ -436,6 +436,13 @@
 - Kết quả: BẬT ⇒ `tiếng việt`; TẮT ⇒ `tieengs vieetj`; **engine cũ 310ab14 (worktree `.tmp`, đã gỡ) ⇒ `tieêngếng vieêtệt` 17 ký tự = đúng lỗi Hà 29/11** ⇒ cổng đỏ được và tái hiện lỗi thật.
 - `accept-native-matrix.sh`: thêm 2 lane; **phép đo mù sửa**: mã thoát cũ chỉ theo cổng hại (lane đỏ vẫn 0). Nay đỏ ⇒ 1, KĐĐ ⇒ 2, không lane nào ⇒ 2. Đối chứng: `ZKEY_NATIVE_BINARY=/nonexistent` ⇒ 2; engine cũ ⇒ 1; trọn ma trận **13/13** exit 0 harm 0. Python 90 OK.
 
+## 2026-11-30 05:3x — vi trong terminal; chốt máy gõ chuyển từ theo-phím sang theo-từ
+
+- `ZKEY_WL_TUI=vi`: vi (`vim.tiny`) trong ptyxis, gõ `i tieengs vieetj Esc :wq ⏎`, chấm nội dung tệp. Esc trong terminal: `escape()` không «sở hữu» từ ⇒ đi qua sau khi preedit được commit. Đối chứng cấy «nuốt Esc khi có preedit» ⇒ ĐỎ (`''`, vi không ghi).
+- Lượt ma trận đầu ĐỎ `tiếng vieetj`, lượt sau `tiếng viêtj` (1/5). Thêm vết `terminal fast-key gap_us` (chỉ thời gian): 3 khoảng 3165–3649 µs trong từ thứ hai dù bài gõ cách 40 ms ⇒ ptyxis bận vẽ vi, phím người dồn hàng rồi tới sát nhau (chế độ sync) ⇒ chốt 8 ms theo-phím coi là máy gõ, `settle`+reset giữa từ ⇒ từ bị cắt. Ô claude vẽ liên tục ⇒ Hà sẽ gặp.
+- Sửa `desktop.rs`: chốt theo TỪ — `word_raw`/`word_fast`; chỉ từ mà mọi phím (kể cả dấu ngăn) tới < 8 ms mới commit nguyên phím thô (`apply_preedit` khi hết từ, `settle` khi phím đi qua); Backspace = người. Lane `wayland-burst`: `ls tieengs` không nghỉ ⇒ `ls tieengs`; cấy bỏ quy tắc ⇒ ĐỎ `ls tiếng`. vi 5/5 xanh.
+- Kiểm: Rust 74+8+5+2 · clippy/fmt 0 · ma trận **15/15** harm 0 (thêm `wayland-vi`, `wayland-burst`).
+
 
 
 

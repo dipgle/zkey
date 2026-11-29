@@ -28,6 +28,10 @@ struct Instance {
     preedit: String,
     /// Client capability bit 0: it can display preedit text.
     preedit_capable: bool,
+    /// Keys exactly as typed for the current preedit word (plus its separator).
+    word_raw: String,
+    /// Every key of the current preedit word arrived < 8 ms after the previous one.
+    word_fast: bool,
 }
 struct Application {
     conn: Connection,
@@ -124,12 +128,22 @@ fn apply_preedit(
     screen.extend(edit.insert.chars());
     let keep = instance.state.word_chars().min(screen.len());
     let split = screen.len() - keep;
-    let done: String = screen[..split].iter().collect();
+    let mut done: String = screen[..split].iter().collect();
     let word: String = screen[split..].iter().collect();
+    // The word ended and every key of it came in a burst: machine input, committed
+    // exactly as typed (its separator included), never composed.
+    let burst = keep == 0
+        && instance.word_fast
+        && edit.remove == 0
+        && done == format!("{}{}", instance.preedit, edit.insert)
+        && instance.word_raw.chars().count() > 1;
+    if burst {
+        done = std::mem::take(&mut instance.word_raw);
+    }
     if instance.trace {
         // Counts only, never the text.
         eprintln!(
-            "zkey-native: preedit edit remove={} insert_chars={} commit_chars={} preedit_chars={} underflow={underflow}",
+            "zkey-native: preedit edit remove={} insert_chars={} commit_chars={} preedit_chars={} underflow={underflow} burst={burst}",
             edit.remove,
             edit.insert.chars().count(),
             split,
@@ -157,7 +171,13 @@ fn settle(conn: &mut Connection, path: &str, instance: &mut Instance) -> Result<
     if instance.preedit.is_empty() {
         return Ok(());
     }
-    let word = std::mem::take(&mut instance.preedit);
+    let composed = std::mem::take(&mut instance.preedit);
+    // Same per-word rule as apply_preedit: a burst word goes out exactly as typed.
+    let word = if instance.word_fast && instance.word_raw.chars().count() > 1 {
+        std::mem::take(&mut instance.word_raw)
+    } else {
+        composed
+    };
     show_preedit(conn, path, "")?;
     emit(conn, path, "CommitText", vec![ibus::text(&word)])
 }
@@ -226,13 +246,20 @@ fn key(
     // A person types slower than 8 ms per key; a machine (agent, launcher) arrives
     // in a burst. Inside a terminal we never compose machine input — measured
     // 15/11: `git reset` became `git rết` and weakened --disallowedTools.
+    // Judged per WORD, not per key (measured 30/11, vi in ptyxis on Wayland): while
+    // the terminal redraws, a person's keys queue up and reach us 3–4 ms apart, and
+    // a per-key gate cut the word in two (`viêtj`). The word is only preedit until
+    // it ends, so a word whose every key came in a burst is committed as typed.
     let now = std::time::Instant::now();
     let gap = instance.last_key.map(|last| now.duration_since(last));
     instance.last_key = Some(now);
-    if preedit && gap.is_some_and(|gap| gap < std::time::Duration::from_millis(8)) {
-        settle(conn, path, instance)?;
-        instance.state.reset();
-        return Ok(false);
+    let fast = gap.is_some_and(|gap| gap < std::time::Duration::from_millis(8));
+    if preedit && fast && instance.trace {
+        // A timing only, never the key.
+        eprintln!(
+            "zkey-native: terminal fast-key gap_us={}",
+            gap.map_or(0, |gap| gap.as_micros())
+        );
     }
     if !preedit && !instance.requested {
         emit(conn, path, "RequireSurroundingText", vec![])?;
@@ -240,6 +267,8 @@ fn key(
     }
     if value == 0xff08 {
         instance.state.backspace();
+        // Raw keys no longer spell the word after an edit; a correcting person.
+        instance.word_fast = false;
         if preedit && instance.preedit.pop().is_some() {
             // The word is still preedit: Backspace edits it, the terminal sees nothing.
             let word = std::mem::take(&mut instance.preedit);
@@ -265,6 +294,14 @@ fn key(
     if let Some(c) = char::from_u32(unicode)
         .filter(|c| !c.is_control() && (*c as u32 <= 255 || value & 0xff00_0000 == 0x0100_0000))
     {
+        if preedit {
+            if instance.preedit.is_empty() {
+                instance.word_raw.clear();
+                instance.word_fast = true;
+            }
+            instance.word_fast &= fast;
+            instance.word_raw.push(c);
+        }
         let edit = instance.state.key(c);
         if preedit {
             apply_preedit(conn, path, instance, edit)
@@ -312,6 +349,8 @@ fn create_engine(app: &mut Application, params: &[Value]) -> Result<Vec<Value>, 
             last_key: None,
             preedit: String::new(),
             preedit_capable: false,
+            word_raw: String::new(),
+            word_fast: false,
         },
     );
     eprintln!("zkey-native: context registered");

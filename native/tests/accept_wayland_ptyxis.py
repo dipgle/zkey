@@ -24,10 +24,18 @@ import time
 
 ROOT = Path(__file__).resolve().parents[2]
 WORDS = "tieengs vieetj"
-KEYSYM = {" ": 0x20, "\n": 0xFF0D, "\b": 0xFF08}
 # Linux evdev codes (input-event-codes.h) for the synthetic words, US layout.
 EVDEV = {"t": 20, "i": 23, "e": 18, "n": 49, "g": 34, "s": 31, "v": 47, "j": 36,
-         " ": 57, "\n": 28, "\b": 14}
+         " ": 57, "\n": 28, "\b": 14, "w": 17, "q": 16, "\x1b": 1, ";": 39}
+SHIFTED = {":": ";"}
+# ZKEY_WL_TUI=vi: a real full-screen TUI. Insert the words, then Esc :wq — Esc must
+# reach vi (leave insert mode) and the finished word must already be in the buffer.
+VI_KEYS = "i" + WORDS + "\x1b:wq\n"
+# ZKEY_WL_BURST=1: machine-speed typing (no pause between keys) must stay literal even
+# with the switch on (15/11: `git reset` -> `git rết`). The first word starts after a
+# pause, as a script typing into a terminal would; the Telex word after it is a burst.
+BURST = "ls tieengs"
+EVDEV["l"] = 38
 
 
 def outside():
@@ -151,9 +159,11 @@ def inside(out, rewrite):
         if os.environ.get("ZKEY_WL_DEBUG") == "1":  # diagnosis only: which IM module GTK picks
             app_env.update(GTK_DEBUG="modules", G_MESSAGES_DEBUG="all")
         probe = os.environ.get("ZKEY_WL_APP")  # diagnosis: "entry" / "entry-terminal"
+        tui = os.environ.get("ZKEY_WL_TUI") == "vi"
+        inner = f"exec vi -u NONE -i NONE -N '{out}'" if tui else f"exec cat > '{out}'"
         command = ([sys.executable, str(ROOT / "native/tests/wayland_entry_app.py"), str(out),
                     "terminal" if probe == "entry-terminal" else "free"] if probe else
-                   ["ptyxis", "--standalone", "-x", f"/bin/bash --norc --noprofile -c \"exec cat > '{out}'\""])
+                   ["ptyxis", "--standalone", "-x", f"/bin/bash --norc --noprofile -c \"{inner}\""])
         if os.environ.get("ZKEY_WL_STRACE") == "1":  # diagnosis: which IBus calls the app sends
             command = ["strace", "-f", "-qq", "-e", "trace=sendmsg,writev,write", "-s", "160",
                        "-o", str(ROOT / ".tmp/wayland-app.strace")] + command
@@ -165,13 +175,19 @@ def inside(out, rewrite):
             except OSError:
                 return False
         deadline = time.monotonic() + 25
+        def edits_out(pid):
+            try:
+                return str(out).encode() in Path(f"/proc/{pid}/cmdline").read_bytes()
+            except OSError:
+                return False
+        started = edits_out if tui else writes_out
         while not probe and time.monotonic() < deadline:
             # After `exec`, the command line is just `cat`: find it by its stdout.
-            if any(writes_out(pid) for pid in os.listdir("/proc") if pid.isdigit()):
+            if any(started(pid) for pid in os.listdir("/proc") if pid.isdigit()):
                 break
             time.sleep(0.2)
         if not probe and time.monotonic() >= deadline:
-            print("NOT_MEASURABLE: ptyxis never started `cat`")
+            print(f"NOT_MEASURABLE: ptyxis never started {'vi' if tui else 'cat'}")
             return 2
         time.sleep(2.5)
         # The startup animation may bring the overview back after the first request:
@@ -198,15 +214,20 @@ def inside(out, rewrite):
                  GLib.Variant("(ub)", (42, pressed)))  # KEY_LEFTSHIFT
             time.sleep(0.05)
         time.sleep(0.3)
-        for char in WORDS + "\n":
+        def key(code, pressed):  # evdev keycodes, like a physical keyboard
+            call("org.gnome.Mutter.RemoteDesktop", session, remote, "NotifyKeyboardKeycode",
+                 GLib.Variant("(ub)", (code, pressed)))
+        burst = os.environ.get("ZKEY_WL_BURST") == "1"
+        for char in VI_KEYS if tui else (BURST if burst else WORDS) + "\n":
+            shifted = char in SHIFTED
+            if shifted:
+                key(42, True)
             for pressed in (True, False):
-                if os.environ.get("ZKEY_WL_KEYSYM") == "1":
-                    call("org.gnome.Mutter.RemoteDesktop", session, remote, "NotifyKeyboardKeysym",
-                         GLib.Variant("(ub)", (KEYSYM.get(char, ord(char)), pressed)))
-                else:  # evdev keycodes, like a physical keyboard
-                    call("org.gnome.Mutter.RemoteDesktop", session, remote, "NotifyKeyboardKeycode",
-                         GLib.Variant("(ub)", (EVDEV[char], pressed)))
-            time.sleep(0.04)  # human pace: above the engine's 8 ms machine gate
+                key(EVDEV[SHIFTED.get(char, char)], pressed)
+            if shifted:
+                key(42, False)
+            if not burst:
+                time.sleep(0.04)  # human pace: above the engine's 8 ms machine gate
         until = time.monotonic() + 4
         while time.monotonic() < until and "\n" not in Path(out).read_text():
             time.sleep(0.1)
@@ -237,7 +258,8 @@ def inside(out, rewrite):
     if keys == 0 or terminal == 0:
         print(f"NOT_MEASURABLE: engine saw keys={keys} terminal_contexts={terminal}; keys did not pass through IBus")
         return 2
-    expect = "tiếng việt" if rewrite else WORDS
+    expect = (BURST if os.environ.get("ZKEY_WL_BURST") == "1"
+              else "tiếng việt" if rewrite else WORDS)
     if got != expect:
         print(f"WAYLAND PTYXIS FAILED: terminal_rewrite={rewrite} cat received {got!r}, expected {expect!r}")
         return 1
