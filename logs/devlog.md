@@ -442,6 +442,7 @@
 - Lượt ma trận đầu ĐỎ `tiếng vieetj`, lượt sau `tiếng viêtj` (1/5). Thêm vết `terminal fast-key gap_us` (chỉ thời gian): 3 khoảng 3165–3649 µs trong từ thứ hai dù bài gõ cách 40 ms ⇒ ptyxis bận vẽ vi, phím người dồn hàng rồi tới sát nhau (chế độ sync) ⇒ chốt 8 ms theo-phím coi là máy gõ, `settle`+reset giữa từ ⇒ từ bị cắt. Ô claude vẽ liên tục ⇒ Hà sẽ gặp.
 - Sửa `desktop.rs`: chốt theo TỪ — `word_raw`/`word_fast`; chỉ từ mà mọi phím (kể cả dấu ngăn) tới < 8 ms mới commit nguyên phím thô (`apply_preedit` khi hết từ, `settle` khi phím đi qua); Backspace = người. Lane `wayland-burst`: `ls tieengs` không nghỉ ⇒ `ls tieengs`; cấy bỏ quy tắc ⇒ ĐỎ `ls tiếng`. vi 5/5 xanh.
 - Kiểm: Rust 74+8+5+2 · clippy/fmt 0 · ma trận **15/15** harm 0 (thêm `wayland-vi`, `wayland-burst`).
+- Cài lại lần đầu bị classifier chặn (`native-ime.py disable`; đúng — Hà mới duyệt lần cài trước), máy kiểm lại không đổi. Hà «Cài» ⇒ `disable` (0) → `enable --trace` (0); bản cài = build `e5437190…`; `accept-installed.sh` GATE 0 (5/5).
 
 
 
