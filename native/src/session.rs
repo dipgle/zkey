@@ -185,20 +185,27 @@ impl Session {
     }
     /// Terminals (VTE/ptyxis) declare purpose TERMINAL and publish no surrounding
     /// text, so there is nothing to prove ownership with. Only an explicit switch
-    /// lets the engine compose there, and then the word being typed lives in the
-    /// PREEDIT (nothing on screen to rewrite): VTE answers surrounding deletes with
-    /// FALSE, and GTK4's IBus module drops forwarded Backspace (measured 29/11 on
-    /// Hà's ptyxis: `tieengs vieetj` became 17 characters, every delete lost).
+    /// lets the engine compose there, from its own buffer; the desktop layer sends
+    /// each rewrite as DEL bytes + text in one commit (see desktop::apply_terminal).
     fn terminal_composes(&self) -> bool {
         self.enabled && self.rewrite_allowed && self.terminal && self.terminal_rewrite
     }
-    /// The word in this context is shown as preedit and committed once finished.
-    pub fn composes_in_preedit(&self) -> bool {
+    /// Composition happens in a terminal: edits go out as erase bytes + text.
+    pub fn composes_in_terminal(&self) -> bool {
         self.terminal_composes()
     }
-    /// Characters of the word still being composed (what the preedit shows).
+    /// Characters of the word still being composed (already on the terminal).
     pub fn word_chars(&self) -> usize {
         self.visible.chars().count()
+    }
+    /// Would this key rewrite text already shown (a mark, not a plain append)?
+    /// Asked BEFORE `key()`: a burst word is frozen literal at its first rewrite.
+    pub fn rewrites(&self, key: char) -> bool {
+        if self.literal || self.bypass || !key.is_alphabetic() {
+            return false;
+        }
+        let mut word = self.word.clone();
+        word.push(key).is_ok() && word.text() != format!("{}{key}", self.visible)
     }
     pub fn snapshot(&mut self, text: &str, cursor: usize, anchor: usize) -> Edit {
         // Tracking is required even for a TERMINAL context that turns out to send
@@ -1001,9 +1008,9 @@ mod tests {
     #[test]
     fn a_terminal_composes_only_with_the_engine_switch_on() {
         // Hà 24/11: TUI/terminal apps publish no snapshot; with the switch on the
-        // engine keeps its own buffer; the desktop layer shows it as preedit.
+        // engine keeps its own buffer; the desktop layer erases and re-commits.
         let mut on = terminal_session(true);
-        assert!(on.composes_in_preedit());
+        assert!(on.composes_in_terminal());
         let mut text = String::new();
         let mut removes = 0;
         for key in "tieengs".chars() {
@@ -1019,7 +1026,7 @@ mod tests {
         assert_eq!(on.word_chars(), 0, "a separator ends the word");
         // Reverse control: the shipped default must keep the old bypass.
         let mut off = terminal_session(false);
-        assert!(!off.composes_in_preedit());
+        assert!(!off.composes_in_terminal());
         assert!(!off.key('t').handled);
     }
     #[test]

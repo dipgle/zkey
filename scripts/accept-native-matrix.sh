@@ -56,6 +56,11 @@ lane wayland-ptyxis     native/tests/accept_wayland_ptyxis.py ZKEY_NATIVE_TERMIN
 lane wayland-ptyxis-off native/tests/accept_wayland_ptyxis.py ZKEY_NATIVE_TERMINAL_REWRITE=0
 # Full-screen TUI: vi in that ptyxis — insert, Esc, :wq. An engine that swallows Esc is red.
 lane wayland-vi         native/tests/accept_wayland_ptyxis.py ZKEY_NATIVE_TERMINAL_REWRITE=1 ZKEY_WL_TUI=vi
+# Raw-mode program (like claude/Ink), no Enter: the text must arrive while typing.
+# The preedit engine (35ee29a) is red here: 'tiếng ' — the word being typed never arrives.
+lane wayland-raw        native/tests/accept_wayland_ptyxis.py ZKEY_NATIVE_TERMINAL_REWRITE=1 ZKEY_WL_TUI=raw
+# Hà's layout: that raw program inside tmux inside ptyxis.
+lane wayland-tmux       native/tests/accept_wayland_ptyxis.py ZKEY_NATIVE_TERMINAL_REWRITE=1 ZKEY_WL_TUI=tmux-raw
 # Machine-speed typing stays literal with the switch on (per-word burst rule; red without it).
 lane wayland-burst      native/tests/accept_wayland_ptyxis.py ZKEY_NATIVE_TERMINAL_REWRITE=1 ZKEY_WL_BURST=1
 # Deliberate leak used to prove the harm gate above CAN go red (run on demand, cleans up after).

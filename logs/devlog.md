@@ -444,6 +444,13 @@
 - Kiểm: Rust 74+8+5+2 · clippy/fmt 0 · ma trận **15/15** harm 0 (thêm `wayland-vi`, `wayland-burst`).
 - Cài lại lần đầu bị classifier chặn (`native-ime.py disable`; đúng — Hà mới duyệt lần cài trước), máy kiểm lại không đổi. Hà «Cài» ⇒ `disable` (0) → `enable --trace` (0); bản cài = build `e5437190…`; `accept-installed.sh` GATE 0 (5/5).
 
+## 2026-12-03 18:5x — Hà «trên terminal gõ lỗi» / «Không gõ được gì»: bỏ preedit, sửa bằng byte DEL
+
+- Vết engine (chỉ đếm): ngữ cảnh `purpose=10` có 81 sửa preedit — phím TỚI engine, từ được ghép trong preedit, rồi ~30 phím đi qua. Hà chọn «Không gõ được gì». Gốc (đo bằng cổng mới, không suy): với preedit, chương trình sau pty KHÔNG nhận byte nào của từ đang gõ cho tới khi hết từ; claude giấu con trỏ thật và tự vẽ ⇒ preedit (VTE vẽ tại con trỏ thật) không thấy ⇒ người gõ thấy «không có gì». Mọi cổng cũ chấm SAU Enter ⇒ mù với điều này.
+- Cổng mới `ZKEY_WL_TUI=raw` (lane `wayland-raw`): chương trình chế độ raw (như Ink) ghi từng byte ngay khi tới, gõ `tieengs vieetj` KHÔNG Enter, giải DEL như ứng dụng ⇒ bản preedit đang cài (`e5437190…`) **ĐỎ `'tiếng '`** (từ cuối không bao giờ tới).
+- Sửa `desktop.rs`: bỏ preedit/settle/word_raw; mỗi sửa = MỘT `CommitText` = DEL (0x7f, byte phím Backspace của terminal gửi vào pty) × số ký tự thay + chữ mới ⇒ thứ tự đúng theo cấu tạo, hiện ngay như gõ thường. Chốt máy gõ theo-từ giữ: ở lần viết lại ĐẦU của từ (màn hình lúc ấy = đúng phím thô), nếu mọi phím của từ tới < 8 ms ⇒ `freeze` (literal). `session.rs`: `rewrites(key)` (hỏi trước `key()`), `composes_in_terminal`.
+- Đo: Rust 74+8+5+2 · clippy/fmt 0 · Python 90 · lane mới `wayland-raw` + `wayland-tmux` (raw trong tmux trong ptyxis = bố cục của Hà) xanh; `launcher-tui` (GTK3) nay đòi `tiếng` hiện TRƯỚC dấu cách; vi 5/5; burst `ls tieengs` nguyên văn; ma trận 16/16 (+tmux riêng xanh) harm 0. Lỗi dọn dẹp bắt được: máy chủ tmux của bài kiểm sống sót (tự tách phiên) ⇒ `kill` + bài kiểm nay `tmux -L zkeytest kill-server`.
+
 
 
 

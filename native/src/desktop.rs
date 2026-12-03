@@ -24,13 +24,7 @@ struct Instance {
     experimental: bool,
     latest_type: Option<(u32, u32)>,
     last_key: Option<std::time::Instant>,
-    /// Terminal word on show as preedit (always the session's visible word).
-    preedit: String,
-    /// Client capability bit 0: it can display preedit text.
-    preedit_capable: bool,
-    /// Keys exactly as typed for the current preedit word (plus its separator).
-    word_raw: String,
-    /// Every key of the current preedit word arrived < 8 ms after the previous one.
+    /// Every key of the current terminal word arrived < 8 ms after the previous one.
     word_fast: bool,
 }
 struct Application {
@@ -93,93 +87,37 @@ fn apply(conn: &mut Connection, path: &str, edit: Edit) -> Result<bool, String> 
     }
     Ok(edit.handled)
 }
-/// IBUS_ENGINE_PREEDIT_COMMIT: should the client reset or lose focus, IBus commits
-/// the preedit instead of dropping it, so a half-typed word is never lost.
-const PREEDIT_COMMIT: u32 = 1;
-fn show_preedit(conn: &mut Connection, path: &str, text: &str) -> Result<(), String> {
-    emit(
-        conn,
-        path,
-        "UpdatePreeditText",
-        vec![
-            ibus::text(text),
-            Value::U32(text.chars().count() as u32),
-            Value::Bool(!text.is_empty()),
-            Value::U32(PREEDIT_COMMIT),
-        ],
-    )
-}
-/// Terminal path (Hà 24/11 «chỉnh cho terminal đi»). A terminal cannot have text
-/// deleted: VTE answers DeleteSurroundingText with FALSE, and GTK4's IBus module
-/// drops forwarded Backspace (measured 29/11, Hà's ptyxis: 21 edits, every delete
-/// lost, 17 characters for `tieengs vieetj`). So nothing is rewritten on screen: the
-/// word being composed is the preedit, and only finished text is committed.
-fn apply_preedit(
+/// DEL, the byte a terminal's Backspace key sends to the program behind the pty.
+const ERASE: char = '\u{7f}';
+/// Terminal path (Hà 24/11 «chỉnh cho terminal đi»). Nothing the IME offers can
+/// delete text in a terminal: VTE answers DeleteSurroundingText with FALSE; GTK4's
+/// IBus module drops forwarded Backspace (Hà's ptyxis 29/11: `tieêngếng vieêtệt`);
+/// a preedit word is invisible where the program hides the cursor and draws its own
+/// (Hà 03/12 in claude: «không gõ được gì»). A terminal does accept bytes, and its
+/// own Backspace is just DEL to the program. So each edit is ONE commit: a DEL per
+/// character to replace, then the new text — in order by construction, shown at
+/// once like ordinary typing, understood by readline, Ink (claude), vim and tmux.
+fn apply_terminal(
     conn: &mut Connection,
     path: &str,
-    instance: &mut Instance,
     edit: Edit,
+    trace: bool,
 ) -> Result<bool, String> {
-    let mut screen: Vec<char> = instance.preedit.chars().collect();
-    let remove = edit.remove as usize;
-    // Would delete committed text: impossible here, so it can only be a state bug.
-    let underflow = remove > screen.len();
-    screen.truncate(screen.len().saturating_sub(remove));
-    screen.extend(edit.insert.chars());
-    let keep = instance.state.word_chars().min(screen.len());
-    let split = screen.len() - keep;
-    let mut done: String = screen[..split].iter().collect();
-    let word: String = screen[split..].iter().collect();
-    // The word ended and every key of it came in a burst: machine input, committed
-    // exactly as typed (its separator included), never composed.
-    let burst = keep == 0
-        && instance.word_fast
-        && edit.remove == 0
-        && done == format!("{}{}", instance.preedit, edit.insert)
-        && instance.word_raw.chars().count() > 1;
-    if burst {
-        done = std::mem::take(&mut instance.word_raw);
+    if edit.remove == 0 && edit.insert.is_empty() {
+        return Ok(edit.handled);
     }
-    if instance.trace {
+    if trace {
         // Counts only, never the text.
         eprintln!(
-            "zkey-native: preedit edit remove={} insert_chars={} commit_chars={} preedit_chars={} underflow={underflow} burst={burst}",
+            "zkey-native: terminal edit erase={} insert_chars={}",
             edit.remove,
-            edit.insert.chars().count(),
-            split,
-            keep
+            edit.insert.chars().count()
         );
     }
-    let mut shown = instance.preedit.as_str();
-    if !done.is_empty() {
-        if !shown.is_empty() {
-            // Hide first so the finished word is never displayed twice.
-            show_preedit(conn, path, "")?;
-            shown = "";
-        }
-        emit(conn, path, "CommitText", vec![ibus::text(&done)])?;
-    }
-    if word != shown {
-        show_preedit(conn, path, &word)?;
-    }
-    instance.preedit = word;
+    let mut text: String = std::iter::repeat_n(ERASE, edit.remove as usize).collect();
+    text.push_str(&edit.insert);
+    emit(conn, path, "CommitText", vec![ibus::text(&text)])?;
     Ok(edit.handled)
-}
-/// Commit the preedit word as it stands, before a key the engine lets through
-/// (Enter, arrows, Ctrl+…) so the terminal receives the text ahead of that key.
-fn settle(conn: &mut Connection, path: &str, instance: &mut Instance) -> Result<(), String> {
-    if instance.preedit.is_empty() {
-        return Ok(());
-    }
-    let composed = std::mem::take(&mut instance.preedit);
-    // Same per-word rule as apply_preedit: a burst word goes out exactly as typed.
-    let word = if instance.word_fast && instance.word_raw.chars().count() > 1 {
-        std::mem::take(&mut instance.word_raw)
-    } else {
-        composed
-    };
-    show_preedit(conn, path, "")?;
-    emit(conn, path, "CommitText", vec![ibus::text(&word)])
 }
 fn clear_preedit(conn: &mut Connection, path: &str) -> Result<(), String> {
     emit(
@@ -229,59 +167,46 @@ fn key(
         return Ok(false);
     }
     if state & ((1 << 2) | (1 << 3) | (1 << 7) | (1 << 26) | (1 << 27) | (1 << 28)) != 0 {
-        settle(conn, path, instance)?;
         instance.state.reset();
         return Ok(false);
     }
     if !instance.state.accepts() {
-        settle(conn, path, instance)?;
         return Ok(false);
     }
-    let preedit = instance.state.composes_in_preedit();
-    if preedit && !instance.preedit_capable {
-        // A terminal that cannot show preedit has no way to see the word: let it type.
-        instance.state.reset();
-        return Ok(false);
-    }
+    let terminal = instance.state.composes_in_terminal();
     // A person types slower than 8 ms per key; a machine (agent, launcher) arrives
     // in a burst. Inside a terminal we never compose machine input — measured
     // 15/11: `git reset` became `git rết` and weakened --disallowedTools.
     // Judged per WORD, not per key (measured 30/11, vi in ptyxis on Wayland): while
     // the terminal redraws, a person's keys queue up and reach us 3–4 ms apart, and
-    // a per-key gate cut the word in two (`viêtj`). The word is only preedit until
-    // it ends, so a word whose every key came in a burst is committed as typed.
+    // a per-key gate cut the word in two (`viêtj`). Until its first rewrite a word is
+    // exactly its raw keys on screen, so at that moment a word whose every key came
+    // in a burst is frozen literal and the key appended as typed.
     let now = std::time::Instant::now();
     let gap = instance.last_key.map(|last| now.duration_since(last));
     instance.last_key = Some(now);
     let fast = gap.is_some_and(|gap| gap < std::time::Duration::from_millis(8));
-    if preedit && fast && instance.trace {
+    if terminal && fast && instance.trace {
         // A timing only, never the key.
         eprintln!(
             "zkey-native: terminal fast-key gap_us={}",
             gap.map_or(0, |gap| gap.as_micros())
         );
     }
-    if !preedit && !instance.requested {
+    if !terminal && !instance.requested {
         emit(conn, path, "RequireSurroundingText", vec![])?;
         instance.requested = true;
     }
     if value == 0xff08 {
+        // The terminal deletes with its own Backspace; our buffer follows it.
         instance.state.backspace();
-        // Raw keys no longer spell the word after an edit; a correcting person.
-        instance.word_fast = false;
-        if preedit && instance.preedit.pop().is_some() {
-            // The word is still preedit: Backspace edits it, the terminal sees nothing.
-            let word = std::mem::take(&mut instance.preedit);
-            show_preedit(conn, path, &word)?;
-            instance.preedit = word;
-            return Ok(true);
-        }
+        instance.word_fast = false; // a correcting person
         return Ok(false);
     }
     if value == 0xff1b {
         let edit = instance.state.escape();
-        return if preedit {
-            apply_preedit(conn, path, instance, edit)
+        return if terminal {
+            apply_terminal(conn, path, edit, instance.trace)
         } else {
             apply(conn, path, edit)
         };
@@ -294,22 +219,25 @@ fn key(
     if let Some(c) = char::from_u32(unicode)
         .filter(|c| !c.is_control() && (*c as u32 <= 255 || value & 0xff00_0000 == 0x0100_0000))
     {
-        if preedit {
-            if instance.preedit.is_empty() {
-                instance.word_raw.clear();
+        if terminal {
+            if instance.state.word_chars() == 0 {
                 instance.word_fast = true;
             }
             instance.word_fast &= fast;
-            instance.word_raw.push(c);
+            if instance.word_fast && instance.state.rewrites(c) {
+                if instance.trace {
+                    eprintln!("zkey-native: terminal burst word kept literal");
+                }
+                instance.state.freeze();
+            }
         }
         let edit = instance.state.key(c);
-        if preedit {
-            apply_preedit(conn, path, instance, edit)
+        if terminal {
+            apply_terminal(conn, path, edit, instance.trace)
         } else {
             apply(conn, path, edit)
         }
     } else {
-        settle(conn, path, instance)?;
         instance.state.reset();
         Ok(false)
     }
@@ -347,9 +275,6 @@ fn create_engine(app: &mut Application, params: &[Value]) -> Result<Vec<Value>, 
             experimental: app.experimental,
             latest_type: None,
             last_key: None,
-            preedit: String::new(),
-            preedit_capable: false,
-            word_raw: String::new(),
             word_fast: false,
         },
     );
@@ -393,7 +318,6 @@ fn engine_method(
                 );
             }
             instance.state.capabilities(caps);
-            instance.preedit_capable = caps & 1 != 0;
             Ok(vec![])
         }
         "SetSurroundingText" => {
@@ -442,10 +366,7 @@ fn engine_method(
                     }
                 }
             }
-            // Preedit was sent in COMMIT mode: on Reset/FocusOut IBus itself commits
-            // it, so the word is now on screen and our buffer must start afresh.
-            let word_left = !std::mem::take(&mut instance.preedit).is_empty();
-            if method == "Reset" && !word_left {
+            if method == "Reset" {
                 instance.state.client_reset();
             } else {
                 instance.state.reset();
@@ -545,8 +466,6 @@ fn properties(
             let pair = arg(2)?.as_variant()?.as_struct()?;
             let purpose = pair.first().ok_or("Malformed ContentType")?.as_u32()?;
             let hints = pair.get(1).ok_or("Malformed ContentType")?.as_u32()?;
-            // content() drops the buffered word; the terminal must still receive it.
-            settle(conn, path, instance)?;
             instance.state.content(purpose, hints);
             instance.latest_type = Some((purpose, hints));
             if instance.trace {

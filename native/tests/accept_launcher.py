@@ -154,15 +154,15 @@ def run():
                 return screen2()
             seen=typed('tieengs')
             if os.environ.get('ZKEY_NATIVE_TERMINAL_REWRITE')=='1':
-                # The word is preedit until it ends: nothing raw may reach the pty first.
-                if 'tie' in seen:raise AssertionError(f'Terminal received raw keys while composing: {seen!r}')
-                # Space ends a word; Enter commits before passing; Backspace edits the preedit.
+                # Shown WHILE typing, before any separator (Hà 03/12: a preedit-only word
+                # never showed in claude): the screen already holds the composed word.
+                if 'tiếng' not in seen:raise AssertionError(f'Terminal did not show the word while typing: {seen!r}')
                 seen=typed(' vieetj\n')
                 if 'tiếng việt' not in seen:raise AssertionError(f'Terminal with terminal_rewrite=1 did not compose: {seen!r}')
                 seen=typed('tieengs\bf\n')
-                if 'tiền' not in seen:raise AssertionError(f'Backspace inside the terminal preedit failed: {seen!r}')
-                print('PASS native terminal TUI: terminal_rewrite=1 composes "tieengs vieetj" -> "tiếng việt", '
-                      '"tieengs<BS>f" -> "tiền" (preedit, committed at word end)')
+                if 'tiền' not in seen:raise AssertionError(f'Backspace inside a terminal word failed: {seen!r}')
+                print('PASS native terminal TUI: terminal_rewrite=1 shows "tiếng" while typing, "tieengs vieetj" -> '
+                      '"tiếng việt", "tieengs<BS>f" -> "tiền" (erase bytes + text, one commit)')
             else:
                 if 'tieengs' not in seen or 'tiếng' in seen:
                     raise AssertionError(f'Terminal with terminal_rewrite=0 must stay raw: {seen!r}')

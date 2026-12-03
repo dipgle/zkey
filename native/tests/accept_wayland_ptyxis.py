@@ -160,7 +160,17 @@ def inside(out, rewrite):
             app_env.update(GTK_DEBUG="modules", G_MESSAGES_DEBUG="all")
         probe = os.environ.get("ZKEY_WL_APP")  # diagnosis: "entry" / "entry-terminal"
         tui = os.environ.get("ZKEY_WL_TUI") == "vi"
-        inner = f"exec vi -u NONE -i NONE -N '{out}'" if tui else f"exec cat > '{out}'"
+        # ZKEY_WL_TUI=raw: a raw-mode program (like claude/Ink) that records every byte
+        # the moment it arrives — the text must reach it while the person types, with
+        # no Enter (Hà 03/12: a preedit-only word never reached claude).
+        raw = os.environ.get("ZKEY_WL_TUI") in ("raw", "tmux-raw")
+        inner = (f"exec vi -u NONE -i NONE -N '{out}'" if tui else
+                 f"stty raw -echo; exec cat > '{out}'" if raw else f"exec cat > '{out}'")
+        if os.environ.get("ZKEY_WL_TUI") == "tmux-raw":
+            # Hà's layout: the program runs in tmux inside ptyxis (private tmux server).
+            app_env["TMUX_TMPDIR"] = str(runtime)
+            app_env.pop("TMUX", None)
+            inner = f"exec tmux -L zkeytest -f /dev/null new-session \\\"stty raw -echo; exec cat > {out}\\\""
         command = ([sys.executable, str(ROOT / "native/tests/wayland_entry_app.py"), str(out),
                     "terminal" if probe == "entry-terminal" else "free"] if probe else
                    ["ptyxis", "--standalone", "-x", f"/bin/bash --norc --noprofile -c \"{inner}\""])
@@ -218,7 +228,7 @@ def inside(out, rewrite):
             call("org.gnome.Mutter.RemoteDesktop", session, remote, "NotifyKeyboardKeycode",
                  GLib.Variant("(ub)", (code, pressed)))
         burst = os.environ.get("ZKEY_WL_BURST") == "1"
-        for char in VI_KEYS if tui else (BURST if burst else WORDS) + "\n":
+        for char in VI_KEYS if tui else WORDS if raw else (BURST if burst else WORDS) + "\n":
             shifted = char in SHIFTED
             if shifted:
                 key(42, True)
@@ -228,10 +238,21 @@ def inside(out, rewrite):
                 key(42, False)
             if not burst:
                 time.sleep(0.04)  # human pace: above the engine's 8 ms machine gate
-        until = time.monotonic() + 4
-        while time.monotonic() < until and "\n" not in Path(out).read_text():
-            time.sleep(0.1)
-        got = Path(out).read_text().rstrip("\n")
+        if raw:
+            time.sleep(1.5)  # no Enter: whatever arrived by now is what the program has
+            shown = []
+            for char in Path(out).read_text(errors="replace"):
+                if char == "\x7f":  # the program's own Backspace handling
+                    if shown:
+                        shown.pop()
+                else:
+                    shown.append(char)
+            got = "".join(shown)
+        else:
+            until = time.monotonic() + 4
+            while time.monotonic() < until and "\n" not in Path(out).read_text():
+                time.sleep(0.1)
+            got = Path(out).read_text().rstrip("\n")
         call("org.gnome.Mutter.RemoteDesktop", session, remote, "Stop")
         # Is ptyxis even a client of this IBus? Match its socket inodes to the daemon's peers.
         ibus_path = os.environ.get("IBUS_ADDRESS", "").removeprefix("unix:path=").split(",")[0]
@@ -244,6 +265,10 @@ def inside(out, rewrite):
         print(f"NOT_MEASURABLE: D-Bus on the private bus failed ({error.domain} {error.code}: {error.message})")
         return 2
     finally:
+        if os.environ.get("ZKEY_WL_TUI") == "tmux-raw":
+            # The tmux server daemonizes out of ptyxis's process group: stop it by name.
+            subprocess.run(["tmux", "-L", "zkeytest", "kill-server"], env=dict(os.environ, TMUX_TMPDIR=str(runtime)),
+                           capture_output=True, timeout=10)
         for process in (ptyxis, shell, system_bus):
             if process is not None and process.poll() is None:
                 os.killpg(process.pid, signal.SIGTERM)
