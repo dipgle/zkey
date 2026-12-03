@@ -450,6 +450,7 @@
 - Cổng mới `ZKEY_WL_TUI=raw` (lane `wayland-raw`): chương trình chế độ raw (như Ink) ghi từng byte ngay khi tới, gõ `tieengs vieetj` KHÔNG Enter, giải DEL như ứng dụng ⇒ bản preedit đang cài (`e5437190…`) **ĐỎ `'tiếng '`** (từ cuối không bao giờ tới).
 - Sửa `desktop.rs`: bỏ preedit/settle/word_raw; mỗi sửa = MỘT `CommitText` = DEL (0x7f, byte phím Backspace của terminal gửi vào pty) × số ký tự thay + chữ mới ⇒ thứ tự đúng theo cấu tạo, hiện ngay như gõ thường. Chốt máy gõ theo-từ giữ: ở lần viết lại ĐẦU của từ (màn hình lúc ấy = đúng phím thô), nếu mọi phím của từ tới < 8 ms ⇒ `freeze` (literal). `session.rs`: `rewrites(key)` (hỏi trước `key()`), `composes_in_terminal`.
 - Đo: Rust 74+8+5+2 · clippy/fmt 0 · Python 90 · lane mới `wayland-raw` + `wayland-tmux` (raw trong tmux trong ptyxis = bố cục của Hà) xanh; `launcher-tui` (GTK3) nay đòi `tiếng` hiện TRƯỚC dấu cách; vi 5/5; burst `ls tieengs` nguyên văn; ma trận 16/16 (+tmux riêng xanh) harm 0. Lỗi dọn dẹp bắt được: máy chủ tmux của bài kiểm sống sót (tự tách phiên) ⇒ `kill` + bài kiểm nay `tmux -L zkeytest kill-server`.
+- Hà «Cài»: `disable` (0) → `enable --trace` (0); bản cài = build `2db8f437…` (`87a9cec`); `terminal_rewrite = true`; `accept-installed.sh` GATE 0 (5/5). Chưa có lần Hà gõ thật trên bản này.
 
 
 
